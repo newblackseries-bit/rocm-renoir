@@ -386,7 +386,7 @@ main() {
   fi
   echo
   log "running verification tests"
-  if "${SCRIPT_DIR}/tests/run-tests.sh"; then
+  if bash "${SCRIPT_DIR}/tests/run-tests.sh"; then
     echo
     log "RESULT: PASS - ROCm is working on this Renoir APU"
   else
