@@ -17,7 +17,7 @@ log() { printf '[llama] %s\n' "$*"; }
 die() { printf '[llama] ERROR: %s\n' "$*" >&2; exit 1; }
 
 [[ -f "$PROFILE_FILE" ]] || die "${PROFILE_FILE} not found - run ./install.sh first"
-# shellcheck disable=SC1091
+# shellcheck disable=SC1090,SC1091
 . "$PROFILE_FILE"
 [[ -x "${ROCM_PATH}/bin/hipcc" ]] || die "hipcc not found under ${ROCM_PATH} - run ./install.sh first"
 

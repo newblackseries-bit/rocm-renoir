@@ -7,7 +7,7 @@ set -uo pipefail
 
 PROFILE_FILE="/etc/profile.d/rocm-gfx900.sh"
 if [[ -f "$PROFILE_FILE" ]]; then
-  # shellcheck disable=SC1091
+  # shellcheck disable=SC1090,SC1091
   . "$PROFILE_FILE"
 fi
 # Fallbacks so the tests also run in a shell where install.sh was unpacked
@@ -60,7 +60,7 @@ rc=1
 if hipcc --offload-arch=gfx900 -o "${WORK}/vecadd" "${TESTS_DIR}/vecadd.hip.cpp" \
       >"${WORK}/vecadd-build.log" 2>&1; then
   if "${WORK}/vecadd" >"${WORK}/vecadd-run.log" 2>&1 \
-      && grep -qF 'maxerr=0' "${WORK}/vecadd-run.log"; then
+      && grep -qxF 'maxerr=0 PASS' "${WORK}/vecadd-run.log"; then
     rc=0
   fi
 fi
@@ -78,7 +78,7 @@ if hipcc --offload-arch=gfx900 -I"${ROCM_PATH}/include" \
       -L"${ROCM_PATH}/lib" -lrocblas -Wl,-rpath,"${ROCM_PATH}/lib" \
       >"${WORK}/gemm-build.log" 2>&1; then
   if "${WORK}/gemm_test" >"${WORK}/gemm-run.log" 2>&1 \
-      && grep -qF 'maxerr=0' "${WORK}/gemm-run.log"; then
+      && grep -qxF 'sgemm maxerr=0 PASS' "${WORK}/gemm-run.log"; then
     rc=0
   fi
 fi

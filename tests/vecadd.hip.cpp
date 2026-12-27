@@ -2,8 +2,8 @@
 #include <hip/hip_runtime.h>
 #include <cstdio>
 #include <cstdlib>
-#include <cmath>
 #include <vector>
+#include "maxerr.h"
 
 __global__ void vecadd(const float* a, const float* b, float* c, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -28,12 +28,10 @@ int main() {
     e = hipDeviceSynchronize();
     if (e != hipSuccess) { printf("KERNEL/SYNC FAILED: %s\n", hipGetErrorString(e)); return 4; }
     hipMemcpy(hc.data(), dc, N * sizeof(float), hipMemcpyDeviceToHost);
-    double maxerr = 0;
+    MaxErr err;
     for (int i = 0; i < N; i++) {
-        double ref = (double)ha[i] + (double)hb[i];
-        double d = fabs((double)hc[i] - ref);
-        if (d > maxerr) maxerr = d;
+        err.add(hc[i], (double)ha[i] + (double)hb[i]);
     }
-    printf("maxerr=%g %s\n", maxerr, maxerr < 1e-3 ? "PASS" : "FAIL");
-    return maxerr < 1e-3 ? 0 : 5;
+    printf("maxerr=%g %s\n", err.value, err.exact() ? "PASS" : "FAIL");
+    return err.exact() ? 0 : 5;
 }

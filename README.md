@@ -80,7 +80,13 @@ release archive), invoke them through bash instead: `bash install.sh`,
 
 The test suite checks three levels: rocminfo reports the agent as
 `gfx900:xnack+`, a HIP vector-add of 1M floats returns maxerr 0, and a
-rocBLAS sgemm at 256x256x256 returns maxerr 0.
+rocBLAS sgemm at 256x256x256 returns maxerr 0. The comparison is exact: any
+nonzero error, however small, or a NaN fails the test.
+
+CI has no GPU, so it does not run that suite on real hardware. It runs
+shellcheck, checks the executable bits, tests the pass/fail logic with
+simulated results (`ci/test-suite-logic.sh`), and checks that every pinned
+download still exists at its expected size (`ci/check-links.sh`, also weekly).
 
 ## Pinned versions
 

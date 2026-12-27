@@ -396,4 +396,7 @@ main() {
   fi
 }
 
-main "$@"
+# Sourcing the file only defines the pins and functions (ci/check-links.sh).
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi
