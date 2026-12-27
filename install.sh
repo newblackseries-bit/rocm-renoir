@@ -82,14 +82,65 @@ Options:
   --skip-verify   Do not run tests/run-tests.sh at the end.
   --help          Show this text.
 
-The script is idempotent: downloads with a matching hash are reused and
-finished steps are skipped via markers in cache/state/.
+Safe to re-run: downloads with a matching hash are reused, and a finished step
+is skipped only while every file it installed is still there with the same
+size (lists in cache/state/). Otherwise the step runs again.
 EOF
 }
 
 sha256_ok() { # file expected
   [[ -f "$1" ]] || return 1
   echo "$2  $1" | sha256sum -c - >/dev/null 2>&1
+}
+
+list_files() { # dir -> "path<TAB>size" for everything in it except directories
+  find "$1" ! -type d -printf '%P\t%s\n' | LC_ALL=C sort
+}
+
+record_step() { # step dir - remember the files a finished step left in dir
+  list_files "$2" > "${STATE_DIR}/$1.tmp"
+  mv "${STATE_DIR}/$1.tmp" "${STATE_DIR}/$1"
+}
+
+step_intact() { # step dir - true if every recorded file is still in dir
+  local record="${STATE_DIR}/$1" lost
+  # An empty record comes from an older install.sh that did not list files.
+  [[ -s "$record" && -d "$2" ]] || return 1
+  lost="$(LC_ALL=C comm -23 "$record" <(list_files "$2") | wc -l)"
+  [[ "$lost" -eq 0 ]] && return 0
+  log "$1: ${lost} of $(wc -l < "$record") files in $2 are missing or changed, redoing this step"
+  return 1
+}
+
+# Downloads url to dest. On failure, says which file failed and whether
+# running the installer again can help, then returns 1.
+download() { # name url dest [curl option ...]
+  local name="$1" url="$2" dest="$3" http rc=0 advice
+  shift 3
+  http="$(curl -fSL "$@" -w '%{http_code}' -o "$dest" "$url")" || rc=$?
+  [[ $rc -eq 0 ]] && return 0
+  rm -f "$dest"
+  if [[ "$http" == 408 || "$http" == 429 || "$http" == 5?? ]]; then
+    advice="The server has a temporary problem (HTTP ${http}). Wait a few minutes, then re-run install.sh."
+  elif [[ "$http" == 4?? ]]; then
+    advice="STOP: the server refuses this pinned file (HTTP ${http}), so re-running will not help.
+It may have been removed. ci/check-links.sh checks all pinned downloads."
+  else
+    case $rc in
+      23) advice="The file could not be written. Free disk space or fix permissions on ${CACHE_DIR}, then re-run install.sh." ;;
+      35|51|58|60|77) advice="STOP: no trusted HTTPS connection. Check the system clock, CA certificates and any proxy before you re-run install.sh." ;;
+      *) advice="This looks like a network problem. Check the connection and any proxy, then re-run install.sh." ;;
+    esac
+  fi
+  printf '[install] ERROR: download failed: %s (curl exit %s)\n  %s\n%s\nFiles that already finished downloading are kept and reused.\n' \
+    "$name" "$rc" "$url" "$advice" >&2
+  return 1
+}
+
+die_bad_download() { # what is wrong
+  die "$1
+Re-run install.sh once to download it again. If the same error comes back,
+STOP: the file on the server is not the one this recipe was verified with."
 }
 
 check_root() {
@@ -144,7 +195,7 @@ fetch_packages_index() {
   local url="${ROCM_APT_BASE}/dists/${ROCM_DIST}/main/binary-amd64/Packages.gz"
   # Always refresh the index: it is small, and stale filename/hash data must
   # not survive a repo-side rebuild of the same version.
-  curl -fsSL -o "${CACHE_DIR}/Packages.gz" "$url"
+  download "ROCm ${ROCM_VERSION} Packages index" "$url" "${CACHE_DIR}/Packages.gz" -s || return 1
   gunzip -c "${CACHE_DIR}/Packages.gz" > "$PACKAGES_TXT"
 }
 
@@ -185,9 +236,9 @@ download_debs() {
     fi
     url="${ROCM_APT_BASE}/${filename}"
     log "downloading $name $ver"
-    curl -fSL -o "${dest}.part" "$url"
+    download "$name $ver" "$url" "${dest}.part" || exit 1
     mv "${dest}.part" "$dest"
-    sha256_ok "$dest" "$sha" || die "SHA-256 mismatch for $name (expected $sha)"
+    sha256_ok "$dest" "$sha" || die_bad_download "SHA-256 mismatch for $name (expected $sha)"
   done
 }
 
@@ -224,7 +275,7 @@ extract_hipblaslt_libs() {
 }
 
 extract_debs() {
-  if [[ -f "${STATE_DIR}/debs-extracted" && -x "${ROCM_PREFIX}/bin/rocminfo" ]]; then
+  if step_intact debs-extracted "$ROCM_PREFIX"; then
     log "debs already extracted, skipping"
     return
   fi
@@ -242,12 +293,11 @@ extract_debs() {
     || die "unexpected layout inside the ROCm packages (no opt/rocm-${ROCM_VERSION})"
   cp -a "${root}/." "${ROCM_PREFIX}/"
   extract_hipblaslt_libs
-  touch "${STATE_DIR}/debs-extracted"
+  record_step debs-extracted "$ROCM_PREFIX"
 }
 
 fetch_gfx900_tensile() {
-  if [[ -f "${STATE_DIR}/gfx900-extracted" \
-        && -f "${GFX900_FLAT}/TensileLibrary_lazy_gfx900.dat" ]]; then
+  if step_intact gfx900-extracted "$GFX900_FLAT"; then
     log "gfx900 Tensile files already extracted, skipping"
     return
   fi
@@ -260,12 +310,12 @@ fetch_gfx900_tensile() {
     # file to the partial one. Always fetch a clean copy instead.
     log "downloading TheRock nightly tarball (about 3.3 GB, gfx900 build)"
     rm -f "${tarball}.part"
-    curl -fSL --retry 3 -o "${tarball}.part" "$THEROCK_URL"
+    download "TheRock nightly tarball" "$THEROCK_URL" "${tarball}.part" --retry 3 || exit 1
     [[ "$(stat -c%s "${tarball}.part")" == "$THEROCK_SIZE" ]] \
-      || die "tarball size mismatch (expected ${THEROCK_SIZE} bytes)"
+      || die_bad_download "TheRock tarball size mismatch (expected ${THEROCK_SIZE} bytes)"
     mv "${tarball}.part" "$tarball"
     sha256_ok "$tarball" "$THEROCK_SHA256" \
-      || die "SHA-256 mismatch for the TheRock tarball (expected ${THEROCK_SHA256})"
+      || die_bad_download "SHA-256 mismatch for the TheRock tarball (expected ${THEROCK_SHA256})"
   fi
 
   log "locating the gfx900 Tensile directory inside the tarball"
@@ -302,18 +352,20 @@ fetch_gfx900_tensile() {
     || die "TensileLibrary_lazy_gfx900.dat missing from the nightly build"
   [[ -f "${GFX900_FLAT}/Kernels.so-000-gfx900.hsaco" ]] \
     || die "Kernels.so-000-gfx900.hsaco missing from the nightly build"
-  touch "${STATE_DIR}/gfx900-extracted"
+  record_step gfx900-extracted "$GFX900_FLAT"
   log "gfx900 Tensile files ready: $count files"
 }
 
 build_tensile_merged() {
   local prefix_lib="${ROCM_PREFIX}/lib/rocblas/library"
   [[ -d "$prefix_lib" ]] || die "rocBLAS library directory missing: $prefix_lib"
-  if [[ -f "${STATE_DIR}/tensile-merged" && -d "$TENSILE_MERGED" ]]; then
+  if step_intact tensile-merged "$TENSILE_MERGED"; then
     log "merged Tensile library already built, skipping"
     return
   fi
   log "building merged Tensile library at ${TENSILE_MERGED}"
+  # Start empty: leftovers from an earlier run would break the file count.
+  rm -rf "$TENSILE_MERGED"
   mkdir -p "$TENSILE_MERGED"
   # Flat layout on purpose: ROCBLAS_TENSILE_LIBPATH points at one directory,
   # so the per-arch subdirectories of the stock install are flattened and the
@@ -328,7 +380,7 @@ build_tensile_merged() {
     || die "merged library is missing TensileLibrary_lazy_gfx900.dat"
   [[ -f "${TENSILE_MERGED}/Kernels.so-000-gfx900.hsaco" ]] \
     || die "merged library is missing Kernels.so-000-gfx900.hsaco"
-  touch "${STATE_DIR}/tensile-merged"
+  record_step tensile-merged "$TENSILE_MERGED"
 }
 
 write_profile() {
