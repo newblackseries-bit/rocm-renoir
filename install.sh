@@ -386,7 +386,7 @@ main() {
   fi
   echo
   log "running verification tests"
-  if "${SCRIPT_DIR}/tests/run-tests.sh"; then
+  if bash "${SCRIPT_DIR}/tests/run-tests.sh"; then
     echo
     log "RESULT: PASS - ROCm is working on this Renoir APU"
   else
@@ -396,4 +396,7 @@ main() {
   fi
 }
 
-main "$@"
+# Sourcing the file only defines the pins and functions (ci/check-links.sh).
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

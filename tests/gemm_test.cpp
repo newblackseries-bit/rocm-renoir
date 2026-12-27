@@ -3,8 +3,8 @@
 #include <rocblas/rocblas.h>
 #include <cstdio>
 #include <cstdlib>
-#include <cmath>
 #include <vector>
+#include "maxerr.h"
 
 int main() {
     hipDeviceProp_t prop;
@@ -32,15 +32,14 @@ int main() {
     if (e != hipSuccess) { printf("SYNC FAILED: %s\n", hipGetErrorString(e)); return 5; }
     hipMemcpy(C.data(), dC, C.size() * sizeof(float), hipMemcpyDeviceToHost);
     // CPU reference in the same column-major layout: C[m + n*M] = sum_k A[m + k*M] * B[k + n*K]
-    double maxerr = 0;
+    MaxErr err;
     for (int n = 0; n < N; n++)
         for (int m = 0; m < M; m++) {
             double s = 0;
             for (int k = 0; k < K; k++) s += (double)A[m + k * M] * (double)B[k + n * K];
-            double d = fabs((double)C[m + n * M] - s);
-            if (d > maxerr) maxerr = d;
+            err.add(C[m + n * M], s);
         }
-    printf("sgemm maxerr=%g %s\n", maxerr, maxerr < 1e-2 ? "PASS" : "FAIL");
+    printf("sgemm maxerr=%g %s\n", err.value, err.exact() ? "PASS" : "FAIL");
     rocblas_destroy_handle(h);
-    return maxerr < 1e-2 ? 0 : 6;
+    return err.exact() ? 0 : 6;
 }
