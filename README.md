@@ -63,7 +63,7 @@ folder inside the repo (it holds the downloaded packages, about 6 GB).
 ## Usage
 
 ```sh
-# 1. Install the stack (idempotent, safe to re-run)
+# 1. Install the stack (safe to re-run)
 sudo ./install.sh
 
 # 2. Verify - install.sh already runs this at the end
@@ -78,6 +78,11 @@ If the scripts lose their executable bit (for example after unpacking a
 release archive), invoke them through bash instead: `bash install.sh`,
 `bash tests/run-tests.sh`, `bash build-llama.sh`.
 
+On a re-run, `install.sh` reuses downloads whose hash still matches. It skips
+a finished step only if every file that step installed is still there with
+the same size, and otherwise does the step again. If a download fails, it
+names the file and says whether to re-run or to stop.
+
 The test suite checks three levels: rocminfo reports the agent as
 `gfx900:xnack+`, a HIP vector-add of 1M floats returns maxerr 0, and a
 rocBLAS sgemm at 256x256x256 returns maxerr 0. The comparison is exact: any
@@ -85,7 +90,8 @@ nonzero error, however small, or a NaN fails the test.
 
 CI has no GPU, so it does not run that suite on real hardware. It runs
 shellcheck, checks the executable bits, tests the pass/fail logic with
-simulated results (`ci/test-suite-logic.sh`), and checks that every pinned
+simulated results (`ci/test-suite-logic.sh`), tests the re-run and download
+error handling with small stand-in files (`ci/test-install-logic.sh`), and checks that every pinned
 download still exists at its expected size (`ci/check-links.sh`, also weekly).
 
 ## Pinned versions
@@ -133,6 +139,15 @@ Measured on a Ryzen 5 PRO 4650G (Renoir, gfx90c), Ubuntu 24.04:
   25 layers offloaded to the GPU
 - Latency at parity with Vulkan: 0.184 s vs 0.189 s median for a warm
   batch of 4 sentences
+
+### Not tested yet
+
+- **A from-scratch run of `install.sh` on real hardware.** The results above
+  do not cover it: the complete run, from empty `/opt` and `cache/` folders
+  to a passing test suite, has not been done.
+- **Repairing a damaged install on real hardware.** Re-running after files go
+  missing, and the download error messages, are only tested in CI with small
+  stand-in files.
 
 ## Why gfx900, and why not a newer ROCm
 

@@ -27,3 +27,5 @@ jobs:
           fi
       - name: Test suite logic
         run: ./ci/test-suite-logic.sh
+      - name: Install re-run and download logic
+        run: ./ci/test-install-logic.sh
